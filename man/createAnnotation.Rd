@@ -38,9 +38,10 @@ transcript and gene IDs, gene names, and gene types from the GENCODE GTF, and
 one row per unique TE sequence (hash), with its RepeatMasker
 classification, the number of loci, and indicator columns for the genomic
 features (exons, introns, UTRs, promoters) its loci overlap. The Ranges
-column is a GRangesList of the exons of each transcript and the loci of each
-hash. The TxDb created from the GTF is also saved to the cache
-(annotation.txdb) if it is not there already.
+column is a GRangesList of the span of each transcript (a single range from
+the start of its first exon to the end of its last) and the loci of each hash.
+The TxDb created from the GTF is also saved to the cache (annotation.txdb) if
+it is not there already.
 }
 \examples{
 # Build the annotation for the example data

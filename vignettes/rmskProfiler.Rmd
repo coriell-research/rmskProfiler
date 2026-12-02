@@ -252,8 +252,9 @@ The `rowData` contains the annotation of transcripts and TEs. TE rows are named
 by their hash and record their classification, the number of loci with that
 sequence, and indicators for the features they overlap on the same strand
 (e.g. `hasExonic`) or on either strand (e.g. `hasUnstrandedExonic`). The
-`Ranges` column contains a `GRangesList` of the loci of each TE and the exons
-of each transcript.
+`Ranges` column contains a `GRangesList` of the loci of each TE and the span
+of each transcript (a single range from the start of its first exon to the end
+of its last).
 
 ```{r rowdata}
 rd <- rowData(se)
