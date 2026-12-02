@@ -2,7 +2,7 @@
 % Please edit documentation in R/read-through.R
 \name{.momentDispersion}
 \alias{.momentDispersion}
-\title{Moment estimate of a common negative binomial dispersion}
+\title{Moment estimates of negative binomial dispersions}
 \usage{
 .momentDispersion(y, mu, n_params)
 }
@@ -14,10 +14,12 @@
 \item{n_params}{Number of fitted parameters per row}
 }
 \value{
-Median over rows with a mean fitted count of at least 1 of the
-per-row moment estimates, where Var(y) = mu + dispersion * mu^2
+List with per_te, the moment estimate for each row where
+Var(y) = mu + dispersion * mu^2 (floored at 0), and common, the median of
+per_te over rows with a mean fitted count of at least 1. If there are fewer
+than 10 such rows, common is 0.1, with a warning.
 }
 \description{
-Moment estimate of a common negative binomial dispersion
+Moment estimates of negative binomial dispersions
 }
 \keyword{internal}

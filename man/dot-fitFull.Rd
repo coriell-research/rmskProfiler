@@ -13,7 +13,7 @@
 
 \item{design}{Design matrix}
 
-\item{dispersion}{Negative binomial dispersion}
+\item{dispersion}{Negative binomial dispersion, a scalar or one per row}
 
 \item{rt_only, auto_only}{Fits from \code{.fitReadThroughOnly()} and
 \code{.fitAutonomousOnly()}}

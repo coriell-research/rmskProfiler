@@ -11,7 +11,7 @@
 
 \item{mu}{Matrix of means}
 
-\item{dispersion}{Negative binomial dispersion}
+\item{dispersion}{Negative binomial dispersion, a scalar or one per row}
 }
 \value{
 Numeric vector of log-likelihoods

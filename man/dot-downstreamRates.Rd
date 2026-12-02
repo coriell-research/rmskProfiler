@@ -4,7 +4,15 @@
 \alias{.downstreamRates}
 \title{Read-through rates for downstream TE loci}
 \usage{
-.downstreamRates(counts, exposure, distance, is_ref, n_bins, sample_rate)
+.downstreamRates(
+  counts,
+  exposure,
+  distance,
+  is_ref,
+  n_bins,
+  sample_rate,
+  fallback_level = NA_real_
+)
 }
 \arguments{
 \item{counts, exposure}{Matrices of reference counts and exposures
@@ -18,6 +26,9 @@ samples not used as references}
 \item{n_bins}{Number of distance bins}
 
 \item{sample_rate}{Sample factors from \code{.sampleRates()}}
+
+\item{fallback_level}{Level used, with a warning, if there are no
+downstream reference counts}
 }
 \value{
 Matrix of rates
@@ -25,7 +36,9 @@ Matrix of rates
 \description{
 The rate for a pair in sample j is the sample factor for sample j
 multiplied by a level for its distance bin that is constant across samples,
-pooled over the downstream reference loci in the bin. Bins without
-reference exposure use the level over all downstream reference loci.
+pooled over the other downstream reference loci in the bin (the TE locus
+being scored is left out) with one pseudo-count at the level over all
+downstream reference loci, so that bins with few or no counts are shrunk
+towards it.
 }
 \keyword{internal}

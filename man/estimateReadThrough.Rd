@@ -11,10 +11,13 @@ estimateReadThrough(
   downstream_bins = 5,
   min_host_tpm = 1,
   min_mean_count = 5,
-  min_host_cv = 0.1,
+  min_host_cv = 0.3,
   unique_only = TRUE,
   design = NULL,
-  group = NULL
+  group = NULL,
+  stranded = TRUE,
+  n_clean = 2L,
+  n_boot = 0L
 )
 }
 \arguments{
@@ -37,7 +40,7 @@ to estimate read-through rates in that sample. Default 1.}
 to be fitted. Default 5.}
 
 \item{min_host_cv}{Minimum coefficient of variation of expected read-through
-relative to depth across samples for a TE to be fitted. Default 0.1.}
+relative to depth across samples for a TE to be fitted. Default 0.3.}
 
 \item{unique_only}{TRUE/FALSE, only consider TE sequences with a single locus
 in the genome? Default TRUE. TE sequences with multiple loci are never used
@@ -50,6 +53,20 @@ only.}
 \item{group}{Optional factor with one value per sample giving the sample
 groups, used to create the design \code{model.matrix(~group)}. Only one of
 \code{design} and \code{group} can be given.}
+
+\item{stranded}{TRUE/FALSE, was the library stranded? Default TRUE. If
+FALSE, TE loci are paired with hosts on either strand and TE sequences
+overlapping an exon on either strand are excluded. Salmon reports the
+library type in \code{lib_format_counts.json} ("expected_format"); "IU" and
+"U" are unstranded.}
+
+\item{n_clean}{Number of rounds in which reference loci with significant
+autonomous expression are removed and the rates and fits recomputed.
+Default 2. Set to 0 to use all reference loci.}
+
+\item{n_boot}{Number of parametric bootstrap replicates used to calibrate
+\code{pvalue_autonomous} when the design has more than one coefficient.
+Default 0, use the chi-squared mixture. Each replicate refits every TE.}
 }
 \value{
 data.frame with one row per TE with at least one host, containing
@@ -60,62 +77,95 @@ host_weight (NA for downstream TEs), the number of hosts and all host IDs,
 and the columns described in Details. Matrices of the expected counts at the
 pooled rate and of the fitted read-through counts for each TE and sample are
 attached as the "expected" and "readthrough" attributes, along with the
-sample depth factors ("depth") and the dispersion ("dispersion"). The fitted
-autonomous counts for each TE and sample, the autonomous coefficients for
-each TE, and the design are attached as the "autonomous", "coefficients",
-and "design" attributes.
+sample depth factors ("depth"), the median dispersion ("dispersion"), and
+the reference TEs removed for autonomous expression
+("removed_references"). The fitted autonomous counts for each TE and
+sample, the autonomous coefficients for each TE, and the design are
+attached as the "autonomous", "coefficients", and "design" attributes.
 }
 \description{
-TE loci located within the intron of a transcript, or downstream of its
-3' end, on the same strand may be quantified from reads derived from the
-unspliced (pre-mRNA) or read-through transcript of the host rather than from
-autonomous TE expression. This function estimates, for each TE, the number
-of reads expected from host transcription alone and compares it to the
-observed count.
+\strong{Experimental.} This function is not part of the rmskProfiler
+workflow described in the vignette, has only been evaluated on simulated
+data, and its interface and results may change.
 }
 \details{
+TE loci located within the intron of a transcript, or downstream of its
+3' end, may be quantified from reads derived from the unspliced (pre-mRNA)
+or read-through transcript of the host rather than from autonomous TE
+expression. This function estimates, for each TE, the number of reads
+expected from host transcription alone and models the observed counts as a
+mixture of host-driven and autonomous components.
+
+\strong{Read this first.} No published method separates read-through from
+autonomous TE expression from locus-level counts alone, and this function
+has only been evaluated on simulated data (see
+\code{dev/readthrough-benchmark.R} in the package sources). In those
+simulations:
+\itemize{
+\item{\code{padj_readthrough} together with \code{rt_fraction} (e.g.
+\code{padj_readthrough < 0.05 & rt_fraction > 0.8}) reliably flags TEs
+whose counts are mostly from read-through. This is the primary output.
+If autonomous expression may differ between conditions, supply
+\code{group} or \code{design}: with an intercept-only design, autonomous
+TEs induced by a treatment are often called read-through.}
+\item{\code{pvalue_autonomous}, \code{rt_fraction}, and \code{efficiency}
+are only reliable when host expression varies substantially across
+samples beyond what the design explains (\code{host_cv} of 0.3 or more,
+with at least 6 samples per group), and when host mature-mRNA TPM tracks
+the host's transcription. Changes in mRNA stability, induced
+transcription downstream of genes, or noisy host TPMs (lowly expressed
+hosts) make read-through look autonomous.}
+\item{A read-through component (\eqn{a > 0}) means the TE's counts follow
+the host across samples. TE-initiated transcripts that splice into the
+host, and autonomous TEs co-regulated with their host, look the same.}
+}
+
 \strong{Pairing TE loci with hosts.} Hosts are the transcripts in \code{x}
 or genes (the span of their transcripts in \code{x}), with locations taken
 from the \code{Ranges} column of the rowData. TE sequences that overlap an
-exon on the same strand (\code{hasExonic == TRUE}) are excluded, since their
-counts are confounded with mature mRNA. A remaining TE locus is
-\emph{intronic} to a host if it lies entirely within the host's span on the
-same strand, and \emph{downstream} of a host if it lies entirely within
-\code{downstream} bp of the host's 3' end on the same strand. Transcripts
-removed by \code{importQuants(remove_zeros = TRUE)} had no counts and so
-cannot contribute read-through.
+exon (\code{hasExonic}, or \code{hasUnstrandedExonic} when
+\code{stranded = FALSE}) are excluded, since their counts are confounded
+with mature mRNA. A remaining TE locus is \emph{intronic} to a host if it
+lies entirely within the host's span, and \emph{downstream} of a host if it
+lies entirely within \code{downstream} bp of the host's 3' end. With a
+stranded library (\code{stranded = TRUE}) the TE must be on the host's
+strand. With an unstranded library reads from the host are counted for TEs
+on either strand, so TE loci are paired with hosts on either strand.
+Transcripts removed by \code{importQuants(remove_zeros = TRUE)} had no
+counts and so cannot contribute read-through.
 
 \strong{Read-through rate.} Pre-mRNA reads outside of TE loci are not
 quantified by the rmskProfiler index, so the read-through rate is estimated
-from the TE loci themselves. The rate is the number of reads per bp of TE
-per unit of host TPM, estimated separately for each sample so that
-differences in sequencing depth cancel. It is pooled over \emph{reference}
-TE loci: TE sequences with a single locus that is paired with a single host.
-Only hosts with a TPM of at least \code{min_host_tpm} in a sample contribute
-to rate estimates in that sample. For a group of reference loci the pooled
-rate is
+from the TE loci themselves. The rate is the read density in a TE (counts
+per bp of Salmon effective length) relative to the host's TPM, which is
+proportional to the read density of its mature mRNA. It is estimated from
+\emph{reference} TE loci: TE sequences with a single locus that is paired
+with a single host. Only hosts with a TPM of at least \code{min_host_tpm} in
+a sample contribute to rate estimates in that sample.
 
-\deqn{rate = \sum count / \sum (width \times TPM_{host})}
+The rate for a pair in sample j is a sample factor multiplied by a level
+that is constant across samples. The sample factors are estimated as DESeq2
+size factors are, as the median over reference loci of each locus's rate
+in the sample relative to its geometric mean over samples, separately for
+intronic and downstream loci when there are enough of them. Only the sample
+factors affect the per-TE tests, since the level of each TE is absorbed by
+its efficiency. Autonomously expressed reference loci bias the factors, so
+after each fit reference loci with \code{padj_autonomous < 0.05} are
+removed and the rates and fits are recomputed, \code{n_clean} times.
 
-which uses zero counts as evidence of a low rate rather than discarding them.
-
-For intronic TE loci, each host's rate is estimated from the other reference
-loci in the same host (the TE locus being scored is left out) and shrunk
-towards the genome-wide intronic rate using a gamma-Poisson model. The
-amount of shrinkage is estimated from the variability of host rates across
-the data, so hosts with many reference reads get rates close to their own,
-while hosts with few get rates close to the genome-wide rate. The
-\code{host_weight} column gives the share of the rate that comes from the
-host itself. For downstream TE loci, read-through decays with distance from
-the 3' end, so the rate is pooled over downstream reference loci within the
-same distance bin. Bins are the \code{downstream_bins} quantiles of the
-reference distances.
+For intronic TE loci, each host's level is estimated from the other
+reference loci in the same host (the TE locus being scored is left out) and
+shrunk towards the genome-wide intronic level using a gamma-Poisson model.
+The \code{host_weight} column gives the share of the level that comes from
+the host itself. For downstream TE loci, read-through decays with distance
+from the 3' end, so the level is pooled over the other downstream reference
+loci within the same distance bin. Bins are the \code{downstream_bins}
+quantiles of the reference distances.
 
 \strong{Expected counts.} The expected read-through count for a TE locus in
-sample j is \eqn{rate_j \times width \times TPM_{host,j}}. Expected counts
-are
-summed over all hosts of a TE locus (e.g. overlapping genes) and over all
-loci of a TE sequence.
+sample j is \eqn{rate_j \times effective length \times TPM_{host,j}}.
+Expected counts are summed over all hosts of a TE locus (e.g. overlapping
+genes) and over all loci of a TE sequence.
 
 \strong{Per-TE model.} The expected counts assume every TE captures
 read-through at the pooled rate, but TE loci differ in how efficiently they
@@ -126,20 +176,35 @@ with
 
 \deqn{count_j \sim NB(a \times expected_j + depth_j \times exp(X_j \beta))}
 
-with \eqn{a \ge 0}, where \eqn{depth_j} is the total count of sample j
-relative to the mean over samples and the negative binomial dispersion is
-shared by all TEs. The autonomous term is a log-linear model on the design
-matrix \eqn{X}, interpreted as in edgeR or limma. By default \eqn{X} is an
-intercept, so autonomous expression is constant across samples apart from
-depth. Supply \code{group} or \code{design} to let it differ, for example
-between treatments.
+with \eqn{a \ge 0}, where \eqn{depth_j} are median-of-ratios size factors
+computed from the transcripts in \code{x}. The negative binomial dispersion of
+each TE is its moment estimate shrunk towards the median over TEs. The
+autonomous term is a log-linear model on the design matrix \eqn{X},
+interpreted as in edgeR or limma. By default \eqn{X} is an intercept, so
+autonomous expression is constant across samples apart from depth. Supply
+\code{group} or \code{design} to let it differ, for example between
+treatments. With an intercept-only design, autonomous changes between
+conditions that go in the same direction as the host are attributed to
+read-through; with a group design, read-through is harder to detect for
+hosts that are differentially expressed between the groups.
 
 The model can only separate the two components if host expression varies
 across samples in a way that the design does not explain, since the design
 can otherwise absorb the host's variation. TEs are only fitted if the
 coefficient of variation of \eqn{expected_j / depth_j} after regressing on
 the design is at least \code{min_host_cv}, and they have a mean count of at
-least \code{min_mean_count}. The columns are
+least \code{min_mean_count}.
+
+Read-through is tested with a likelihood ratio test against the
+autonomous-only model, using a 50:50 mixture of chi-squared distributions
+with 0 and 1 degrees of freedom. The autonomous component is tested
+against the read-through-only model. With an intercept-only design the
+same mixture is used. With more design coefficients the binomial mixture
+of chi-squared distributions with 0 to p degrees of freedom is only an
+approximation, so set \code{n_boot} to calibrate the test with a parametric
+bootstrap from the read-through-only fits, pooled over TEs.
+
+The columns are
 \itemize{
 \item{\code{host_cv}: coefficient of variation of expected read-through
 relative to depth across samples that is not explained by the design. Low
@@ -154,7 +219,8 @@ relative to the pooled rate.}
 read-through (\eqn{a \times expected}) and autonomous counts, averaged over
 samples.}
 \item{\code{rt_fraction}: the fraction of fitted counts from
-read-through.}
+read-through. This is a point estimate that is often 0 or 1 when the
+components are hard to separate.}
 \item{\code{cor}: Spearman correlation of observed and expected counts
 across samples.}
 \item{\code{pvalue_readthrough}, \code{padj_readthrough}: likelihood ratio
@@ -165,6 +231,8 @@ test of whether the TE has an autonomous component, comparing the full
 model to the model with read-through only.}
 \item{\code{zeros_observed}, \code{zeros_expected}: the number of samples
 with a count of zero, observed and predicted by the fitted model.}
+\item{\code{dispersion}: the negative binomial dispersion used for the
+TE.}
 \item{\code{mapping_overdispersion}: the overdispersion of the TE's counts
 from mapping ambiguity, estimated from Salmon's Gibbs samples by
 \code{importQuants()}. The \code{counts} assay is already divided by it.}
@@ -175,17 +243,20 @@ This function is experimental and its interface may change.
 \examples{
 bfc <- exampleCache(build = TRUE)
 se <- importQuants(exampleQuants(), species = "Hs", cache = bfc)
-rt <- estimateReadThrough(se)
+
+# The example library is unstranded
+rt <- estimateReadThrough(se, stranded = FALSE)
 
 # Allow autonomous expression to differ between groups. A design matrix,
 # e.g. from model.matrix(), can be passed to design instead
 group <- factor(sub("_.*", "", colnames(se)))
-rt <- estimateReadThrough(se, group = group)
+rt <- estimateReadThrough(se, group = group, stranded = FALSE)
 
 # TEs whose counts are mostly explained by read-through
 subset(rt, padj_readthrough < 0.05 & rt_fraction > 0.8)
 
-# TEs with autonomous expression in addition to any read-through
+# TEs with autonomous expression in addition to any read-through. Less
+# reliable, see Details
 subset(rt, padj_autonomous < 0.05)
 
 # Fitted read-through counts per sample

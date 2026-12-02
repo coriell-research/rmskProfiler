@@ -87,7 +87,7 @@
 #' whatever \code{counts_from_abundance} is.
 #'
 #' Note that TE-loci overlapping exons, or in transcribed introns, may count
-#' reads from their host genes. See \code{estimateReadThrough()}.
+#' reads from their host genes.
 #'
 #' @section Recommended workflow for differential expression:
 #' The recommended workflow for genes and TE subfamilies follows the methods

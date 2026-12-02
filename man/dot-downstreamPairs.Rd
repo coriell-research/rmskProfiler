@@ -2,9 +2,9 @@
 % Please edit documentation in R/read-through.R
 \name{.downstreamPairs}
 \alias{.downstreamPairs}
-\title{Find TE loci downstream of the 3' end of same-strand hosts}
+\title{Find TE loci downstream of the 3' end of hosts}
 \usage{
-.downstreamPairs(te, span, downstream)
+.downstreamPairs(te, span, downstream, ignore.strand = FALSE)
 }
 \arguments{
 \item{te}{GRanges of TE loci}
@@ -12,11 +12,13 @@
 \item{span}{GRanges of host spans}
 
 \item{downstream}{Maximum distance in bp downstream of the host 3' end}
+
+\item{ignore.strand}{Pair TE loci with hosts on either strand?}
 }
 \value{
 data.frame with columns locus, host, position, and distance
 }
 \description{
-Find TE loci downstream of the 3' end of same-strand hosts
+Find TE loci downstream of the 3' end of hosts
 }
 \keyword{internal}

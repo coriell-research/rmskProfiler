@@ -4,7 +4,7 @@
 \alias{.intronRates}
 \title{Read-through rates for intronic TE loci}
 \usage{
-.intronRates(counts, exposure, host, sample_rate)
+.intronRates(counts, exposure, host, sample_rate, fallback_level = NA_real_)
 }
 \arguments{
 \item{counts, exposure}{Matrices of reference counts and exposures
@@ -14,6 +14,9 @@ not used as references}
 \item{host}{Host of each pair}
 
 \item{sample_rate}{Sample factors from \code{.sampleRates()}}
+
+\item{fallback_level}{Level used, with a warning, if there are no intronic
+reference counts}
 }
 \value{
 List with elements rate (matrix), weight (the share of the host

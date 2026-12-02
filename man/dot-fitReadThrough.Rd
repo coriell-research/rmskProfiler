@@ -4,7 +4,7 @@
 \alias{.fitReadThrough}
 \title{Fit the per-TE read-through model}
 \usage{
-.fitReadThrough(y, e, depth, design, n_rounds = 3L)
+.fitReadThrough(y, e, depth, design, n_rounds = 3L, prior_df = 10, n_boot = 0L)
 }
 \arguments{
 \item{y}{Matrix of observed counts}
@@ -17,21 +17,31 @@
 
 \item{n_rounds}{Number of rounds alternating between fitting the models and
 estimating the dispersion}
+
+\item{prior_df}{Prior degrees of freedom for the dispersion of each TE}
+
+\item{n_boot}{Number of bootstrap replicates for the autonomous test}
 }
 \value{
 List with a, beta, autonomous (fitted autonomous counts), mu
-(fitted means), pvalue_readthrough, pvalue_autonomous, zeros_expected, and
-dispersion
+(fitted means), pvalue_readthrough, pvalue_autonomous, zeros_expected,
+dispersion (the median), and te_dispersion
 }
 \description{
 Fits count_ij ~ NB(a_i * expected_ij + depth_j * exp(X_j beta_i)) with
 a_i >= 0 for every TE, along with the models with only read-through (no
-autonomous term) and only autonomous expression (a_i = 0), using a common
-negative binomial dispersion. Each component is tested with a likelihood
-ratio test against the model without it. Because the null models are on the
-boundary of the parameter space, the read-through test uses a 50:50 mixture
-of chi-squared distributions with 0 and 1 degrees of freedom and the
-autonomous test a binomial mixture of chi-squared distributions with 0 to p
-degrees of freedom, where p is the number of design coefficients.
+autonomous term) and only autonomous expression (a_i = 0). Each component
+is tested with a likelihood ratio test against the model without it.
+Because the null models are on the boundary of the parameter space, the
+read-through test uses a 50:50 mixture of chi-squared distributions with 0
+and 1 degrees of freedom and the autonomous test a binomial mixture of
+chi-squared distributions with 0 to p degrees of freedom, where p is the
+number of design coefficients, or a parametric bootstrap if \code{n_boot} is
+positive and p > 1.
+}
+\details{
+The dispersion of each TE is its moment estimate from the full model,
+shrunk towards the median over TEs with \code{prior_df} prior degrees of
+freedom.
 }
 \keyword{internal}

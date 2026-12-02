@@ -1,5 +1,19 @@
 # rmskProfiler 0.99.0
 
+* Experimental `estimateReadThrough()`:
+  - gains `stranded` (pair TE loci with hosts on either strand for unstranded
+    libraries), `n_clean` (remove reference loci with autonomous expression
+    and refit), and `n_boot` (parametric bootstrap for the autonomous test
+    with multi-coefficient designs);
+  - estimates sample read-through factors from reference loci rather than
+    hosts, uses Salmon's effective lengths from the `length` assay,
+    transcript-based median-of-ratios depth factors, a shrunken dispersion
+    for each TE, and leave-one-out downstream rates;
+  - defaults to `min_host_cv = 0.3`;
+  - no longer fails when there are no fitted TEs or no intronic or downstream
+    reference loci;
+  - documents which outputs are reliable. A simulation benchmark is in
+    `dev/readthrough-benchmark.R`.
 * The package is now licensed GPL (>= 2) instead of MIT, because it adapts code
   from edgeR (GPL >= 2) and tximport (LGPL >= 2). Copyright notices for the
   adapted code were added to the source files, and its authors are listed as

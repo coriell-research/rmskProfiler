@@ -270,7 +270,9 @@ test_that("aggregateCounts() aggregates to genes and TE levels", {
 test_that("estimateReadThrough() fits the example data", {
     se <- exampleSE()
     group <- factor(sub("_.*", "", colnames(se)))
-    rt <- suppressMessages(estimateReadThrough(se, group = group))
+    rt <- suppressMessages(
+        estimateReadThrough(se, group = group, stranded = FALSE)
+    )
     expect_s3_class(rt, "data.frame")
     expect_gt(nrow(rt), 0L)
     expect_true(all(
@@ -287,6 +289,21 @@ test_that("estimateReadThrough() fits the example data", {
     expect_true(all(rt$Hash %in% rownames(se)))
     expect_identical(ncol(attr(rt, "readthrough")), ncol(se))
     expect_identical(ncol(attr(rt, "design")), 2L)
+    expect_type(attr(rt, "removed_references"), "character")
+
+    # The bootstrap is used for the final fit even when cleaning converges early
+    set.seed(1)
+    rt_boot <- suppressMessages(
+        estimateReadThrough(se, group = group, stranded = FALSE, n_boot = 2L)
+    )
+    expect_false(isTRUE(all.equal(
+        rt_boot$pvalue_autonomous[match(rt$Hash, rt_boot$Hash)],
+        rt$pvalue_autonomous
+    )))
+
+    # Unstranded pairing finds at least as many TEs as stranded pairing
+    rt_stranded <- suppressMessages(estimateReadThrough(se, group = group))
+    expect_gte(nrow(rt), nrow(rt_stranded))
 })
 
 test_that("importQuants() reads the Salmon counts and scales them", {

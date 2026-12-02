@@ -9,7 +9,7 @@
 \arguments{
 \item{y, e}{Matrices of observed and expected counts}
 
-\item{dispersion}{Negative binomial dispersion}
+\item{dispersion}{Negative binomial dispersion, a scalar or one per row}
 
 \item{n_iter}{Number of iterations}
 }

@@ -15,12 +15,13 @@
 Matrix of effective lengths on the scale of each sample
 }
 \description{
-Salmon TPMs are counts divided by effective length and rescaled in each
-sample, so the ratio of counts to TPM is the effective length multiplied by
-a constant for each sample. The constant cancels when read-through rates are
-estimated separately for each sample. In samples where a TE has no counts,
-its effective length is taken from its other samples. TEs with no counts in
-any sample are given the median ratio of effective length to width of TEs
-with a similar width.
+Used only when \code{x} has no "length" assay. Salmon TPMs are counts
+divided by effective length and rescaled in each sample, so the ratio of
+counts to TPM is the effective length multiplied by a constant for each
+sample. The constant cancels when read-through rates are estimated
+separately for each sample. In samples where a TE has no counts, its
+effective length is taken from its other samples. TEs with no counts in any
+sample are given the median ratio of effective length to width of TEs with
+a similar width.
 }
 \keyword{internal}

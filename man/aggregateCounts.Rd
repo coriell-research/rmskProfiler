@@ -99,7 +99,7 @@ simple sums of the estimated counts, with no correction for length,
 whatever \code{counts_from_abundance} is.
 
 Note that TE-loci overlapping exons, or in transcribed introns, may count
-reads from their host genes. See \code{estimateReadThrough()}.
+reads from their host genes.
 }
 \section{Recommended workflow for differential expression}{
 

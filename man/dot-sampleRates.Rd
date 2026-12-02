@@ -4,26 +4,28 @@
 \alias{.sampleRates}
 \title{Robust sample factors for read-through rates}
 \usage{
-.sampleRates(counts, exposure, host)
+.sampleRates(counts, exposure, fallback = NULL)
 }
 \arguments{
 \item{counts, exposure}{Matrices of reference counts and exposures
-(effective length x host TPM), zero for pairs or samples not used as
-references}
+(effective length x host TPM), one row per pair and zero for pairs or
+samples not used as references}
 
-\item{host}{Host of each pair}
+\item{fallback}{Optional sample factors to return when there are too few
+loci}
 }
 \value{
 Numeric vector of sample factors
 }
 \description{
 Estimates the read-through rate in each sample up to a constant, in the
-same way as DESeq2 size factors: each host's rate in each sample is divided
-by its geometric mean over samples, and the factor for a sample is the
-median of these ratios over hosts. Using the median means a minority of
-hosts containing TEs with autonomous expression cannot bias the factors.
-Only hosts with reference counts in every sample and at least 50 reference
-counts in total are used. If there are fewer than 10 such hosts, the rate
-pooled over all reference loci in each sample is used instead.
+same way as DESeq2 size factors: each reference locus's rate in each sample
+is divided by its geometric mean over samples, and the factor for a sample
+is the median of these ratios over loci. Loci are used rather than hosts,
+so that a few autonomously expressed loci cannot dominate a host. Only
+loci with counts and exposure in every sample and at least 10 counts in
+total are used. If there are fewer than 20 such loci, \code{fallback} is
+returned if given, and otherwise the rate pooled over all reference loci in
+each sample, with a warning.
 }
 \keyword{internal}

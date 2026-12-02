@@ -1,55 +1,87 @@
 #' Estimate read-through transcription of TE loci (experimental)
 #'
+#' \strong{Experimental.} This function is not part of the rmskProfiler
+#' workflow described in the vignette, has only been evaluated on simulated
+#' data, and its interface and results may change.
+#'
 #' TE loci located within the intron of a transcript, or downstream of its
-#' 3' end, on the same strand may be quantified from reads derived from the
-#' unspliced (pre-mRNA) or read-through transcript of the host rather than from
-#' autonomous TE expression. This function estimates, for each TE, the number
-#' of reads expected from host transcription alone and compares it to the
-#' observed count.
+#' 3' end, may be quantified from reads derived from the unspliced (pre-mRNA)
+#' or read-through transcript of the host rather than from autonomous TE
+#' expression. This function estimates, for each TE, the number of reads
+#' expected from host transcription alone and models the observed counts as a
+#' mixture of host-driven and autonomous components.
 #'
 #' @details
+#' \strong{Read this first.} No published method separates read-through from
+#' autonomous TE expression from locus-level counts alone, and this function
+#' has only been evaluated on simulated data (see
+#' \code{dev/readthrough-benchmark.R} in the package sources). In those
+#' simulations:
+#' \itemize{
+#'  \item{\code{padj_readthrough} together with \code{rt_fraction} (e.g.
+#'  \code{padj_readthrough < 0.05 & rt_fraction > 0.8}) reliably flags TEs
+#'  whose counts are mostly from read-through. This is the primary output.
+#'  If autonomous expression may differ between conditions, supply
+#'  \code{group} or \code{design}: with an intercept-only design, autonomous
+#'  TEs induced by a treatment are often called read-through.}
+#'  \item{\code{pvalue_autonomous}, \code{rt_fraction}, and \code{efficiency}
+#'  are only reliable when host expression varies substantially across
+#'  samples beyond what the design explains (\code{host_cv} of 0.3 or more,
+#'  with at least 6 samples per group), and when host mature-mRNA TPM tracks
+#'  the host's transcription. Changes in mRNA stability, induced
+#'  transcription downstream of genes, or noisy host TPMs (lowly expressed
+#'  hosts) make read-through look autonomous.}
+#'  \item{A read-through component (\eqn{a > 0}) means the TE's counts follow
+#'  the host across samples. TE-initiated transcripts that splice into the
+#'  host, and autonomous TEs co-regulated with their host, look the same.}
+#' }
+#'
 #' \strong{Pairing TE loci with hosts.} Hosts are the transcripts in \code{x}
 #' or genes (the span of their transcripts in \code{x}), with locations taken
 #' from the \code{Ranges} column of the rowData. TE sequences that overlap an
-#' exon on the same strand (\code{hasExonic == TRUE}) are excluded, since their
-#' counts are confounded with mature mRNA. A remaining TE locus is
-#' \emph{intronic} to a host if it lies entirely within the host's span on the
-#' same strand, and \emph{downstream} of a host if it lies entirely within
-#' \code{downstream} bp of the host's 3' end on the same strand. Transcripts
-#' removed by \code{importQuants(remove_zeros = TRUE)} had no counts and so
-#' cannot contribute read-through.
+#' exon (\code{hasExonic}, or \code{hasUnstrandedExonic} when
+#' \code{stranded = FALSE}) are excluded, since their counts are confounded
+#' with mature mRNA. A remaining TE locus is \emph{intronic} to a host if it
+#' lies entirely within the host's span, and \emph{downstream} of a host if it
+#' lies entirely within \code{downstream} bp of the host's 3' end. With a
+#' stranded library (\code{stranded = TRUE}) the TE must be on the host's
+#' strand. With an unstranded library reads from the host are counted for TEs
+#' on either strand, so TE loci are paired with hosts on either strand.
+#' Transcripts removed by \code{importQuants(remove_zeros = TRUE)} had no
+#' counts and so cannot contribute read-through.
 #'
 #' \strong{Read-through rate.} Pre-mRNA reads outside of TE loci are not
 #' quantified by the rmskProfiler index, so the read-through rate is estimated
-#' from the TE loci themselves. The rate is the number of reads per bp of TE
-#' per unit of host TPM, estimated separately for each sample so that
-#' differences in sequencing depth cancel. It is pooled over \emph{reference}
-#' TE loci: TE sequences with a single locus that is paired with a single host.
-#' Only hosts with a TPM of at least \code{min_host_tpm} in a sample contribute
-#' to rate estimates in that sample. For a group of reference loci the pooled
-#' rate is
+#' from the TE loci themselves. The rate is the read density in a TE (counts
+#' per bp of Salmon effective length) relative to the host's TPM, which is
+#' proportional to the read density of its mature mRNA. It is estimated from
+#' \emph{reference} TE loci: TE sequences with a single locus that is paired
+#' with a single host. Only hosts with a TPM of at least \code{min_host_tpm} in
+#' a sample contribute to rate estimates in that sample.
 #'
-#' \deqn{rate = \sum count / \sum (width \times TPM_{host})}
+#' The rate for a pair in sample j is a sample factor multiplied by a level
+#' that is constant across samples. The sample factors are estimated as DESeq2
+#' size factors are, as the median over reference loci of each locus's rate
+#' in the sample relative to its geometric mean over samples, separately for
+#' intronic and downstream loci when there are enough of them. Only the sample
+#' factors affect the per-TE tests, since the level of each TE is absorbed by
+#' its efficiency. Autonomously expressed reference loci bias the factors, so
+#' after each fit reference loci with \code{padj_autonomous < 0.05} are
+#' removed and the rates and fits are recomputed, \code{n_clean} times.
 #'
-#' which uses zero counts as evidence of a low rate rather than discarding them.
-#'
-#' For intronic TE loci, each host's rate is estimated from the other reference
-#' loci in the same host (the TE locus being scored is left out) and shrunk
-#' towards the genome-wide intronic rate using a gamma-Poisson model. The
-#' amount of shrinkage is estimated from the variability of host rates across
-#' the data, so hosts with many reference reads get rates close to their own,
-#' while hosts with few get rates close to the genome-wide rate. The
-#' \code{host_weight} column gives the share of the rate that comes from the
-#' host itself. For downstream TE loci, read-through decays with distance from
-#' the 3' end, so the rate is pooled over downstream reference loci within the
-#' same distance bin. Bins are the \code{downstream_bins} quantiles of the
-#' reference distances.
+#' For intronic TE loci, each host's level is estimated from the other
+#' reference loci in the same host (the TE locus being scored is left out) and
+#' shrunk towards the genome-wide intronic level using a gamma-Poisson model.
+#' The \code{host_weight} column gives the share of the level that comes from
+#' the host itself. For downstream TE loci, read-through decays with distance
+#' from the 3' end, so the level is pooled over the other downstream reference
+#' loci within the same distance bin. Bins are the \code{downstream_bins}
+#' quantiles of the reference distances.
 #'
 #' \strong{Expected counts.} The expected read-through count for a TE locus in
-#' sample j is \eqn{rate_j \times width \times TPM_{host,j}}. Expected counts
-#' are
-#' summed over all hosts of a TE locus (e.g. overlapping genes) and over all
-#' loci of a TE sequence.
+#' sample j is \eqn{rate_j \times effective length \times TPM_{host,j}}.
+#' Expected counts are summed over all hosts of a TE locus (e.g. overlapping
+#' genes) and over all loci of a TE sequence.
 #'
 #' \strong{Per-TE model.} The expected counts assume every TE captures
 #' read-through at the pooled rate, but TE loci differ in how efficiently they
@@ -60,20 +92,35 @@
 #'
 #' \deqn{count_j \sim NB(a \times expected_j + depth_j \times exp(X_j \beta))}
 #'
-#' with \eqn{a \ge 0}, where \eqn{depth_j} is the total count of sample j
-#' relative to the mean over samples and the negative binomial dispersion is
-#' shared by all TEs. The autonomous term is a log-linear model on the design
-#' matrix \eqn{X}, interpreted as in edgeR or limma. By default \eqn{X} is an
-#' intercept, so autonomous expression is constant across samples apart from
-#' depth. Supply \code{group} or \code{design} to let it differ, for example
-#' between treatments.
+#' with \eqn{a \ge 0}, where \eqn{depth_j} are median-of-ratios size factors
+#' computed from the transcripts in \code{x}. The negative binomial dispersion of
+#' each TE is its moment estimate shrunk towards the median over TEs. The
+#' autonomous term is a log-linear model on the design matrix \eqn{X},
+#' interpreted as in edgeR or limma. By default \eqn{X} is an intercept, so
+#' autonomous expression is constant across samples apart from depth. Supply
+#' \code{group} or \code{design} to let it differ, for example between
+#' treatments. With an intercept-only design, autonomous changes between
+#' conditions that go in the same direction as the host are attributed to
+#' read-through; with a group design, read-through is harder to detect for
+#' hosts that are differentially expressed between the groups.
 #'
 #' The model can only separate the two components if host expression varies
 #' across samples in a way that the design does not explain, since the design
 #' can otherwise absorb the host's variation. TEs are only fitted if the
 #' coefficient of variation of \eqn{expected_j / depth_j} after regressing on
 #' the design is at least \code{min_host_cv}, and they have a mean count of at
-#' least \code{min_mean_count}. The columns are
+#' least \code{min_mean_count}.
+#'
+#' Read-through is tested with a likelihood ratio test against the
+#' autonomous-only model, using a 50:50 mixture of chi-squared distributions
+#' with 0 and 1 degrees of freedom. The autonomous component is tested
+#' against the read-through-only model. With an intercept-only design the
+#' same mixture is used. With more design coefficients the binomial mixture
+#' of chi-squared distributions with 0 to p degrees of freedom is only an
+#' approximation, so set \code{n_boot} to calibrate the test with a parametric
+#' bootstrap from the read-through-only fits, pooled over TEs.
+#'
+#' The columns are
 #' \itemize{
 #'  \item{\code{host_cv}: coefficient of variation of expected read-through
 #'  relative to depth across samples that is not explained by the design. Low
@@ -88,7 +135,8 @@
 #'  read-through (\eqn{a \times expected}) and autonomous counts, averaged over
 #'  samples.}
 #'  \item{\code{rt_fraction}: the fraction of fitted counts from
-#'  read-through.}
+#'  read-through. This is a point estimate that is often 0 or 1 when the
+#'  components are hard to separate.}
 #'  \item{\code{cor}: Spearman correlation of observed and expected counts
 #'  across samples.}
 #'  \item{\code{pvalue_readthrough}, \code{padj_readthrough}: likelihood ratio
@@ -99,6 +147,8 @@
 #'  model to the model with read-through only.}
 #'  \item{\code{zeros_observed}, \code{zeros_expected}: the number of samples
 #'  with a count of zero, observed and predicted by the fitted model.}
+#'  \item{\code{dispersion}: the negative binomial dispersion used for the
+#'  TE.}
 #'  \item{\code{mapping_overdispersion}: the overdispersion of the TE's counts
 #'  from mapping ambiguity, estimated from Salmon's Gibbs samples by
 #'  \code{importQuants()}. The \code{counts} assay is already divided by it.}
@@ -119,7 +169,7 @@
 #' @param min_mean_count Minimum mean observed count across samples for a TE
 #' to be fitted. Default 5.
 #' @param min_host_cv Minimum coefficient of variation of expected read-through
-#' relative to depth across samples for a TE to be fitted. Default 0.1.
+#' relative to depth across samples for a TE to be fitted. Default 0.3.
 #' @param unique_only TRUE/FALSE, only consider TE sequences with a single locus
 #' in the genome? Default TRUE. TE sequences with multiple loci are never used
 #' as references.
@@ -129,6 +179,17 @@
 #' @param group Optional factor with one value per sample giving the sample
 #' groups, used to create the design \code{model.matrix(~group)}. Only one of
 #' \code{design} and \code{group} can be given.
+#' @param stranded TRUE/FALSE, was the library stranded? Default TRUE. If
+#' FALSE, TE loci are paired with hosts on either strand and TE sequences
+#' overlapping an exon on either strand are excluded. Salmon reports the
+#' library type in \code{lib_format_counts.json} ("expected_format"); "IU" and
+#' "U" are unstranded.
+#' @param n_clean Number of rounds in which reference loci with significant
+#' autonomous expression are removed and the rates and fits recomputed.
+#' Default 2. Set to 0 to use all reference loci.
+#' @param n_boot Number of parametric bootstrap replicates used to calibrate
+#' \code{pvalue_autonomous} when the design has more than one coefficient.
+#' Default 0, use the chi-squared mixture. Each replicate refits every TE.
 #'
 #' @return data.frame with one row per TE with at least one host, containing
 #' the TE hash, classification, and location, the primary host (the host
@@ -138,26 +199,30 @@
 #' and the columns described in Details. Matrices of the expected counts at the
 #' pooled rate and of the fitted read-through counts for each TE and sample are
 #' attached as the "expected" and "readthrough" attributes, along with the
-#' sample depth factors ("depth") and the dispersion ("dispersion"). The fitted
-#' autonomous counts for each TE and sample, the autonomous coefficients for
-#' each TE, and the design are attached as the "autonomous", "coefficients",
-#' and "design" attributes.
+#' sample depth factors ("depth"), the median dispersion ("dispersion"), and
+#' the reference TEs removed for autonomous expression
+#' ("removed_references"). The fitted autonomous counts for each TE and
+#' sample, the autonomous coefficients for each TE, and the design are
+#' attached as the "autonomous", "coefficients", and "design" attributes.
 #' @export
 #'
 #' @examples
 #' bfc <- exampleCache(build = TRUE)
 #' se <- importQuants(exampleQuants(), species = "Hs", cache = bfc)
-#' rt <- estimateReadThrough(se)
+#'
+#' # The example library is unstranded
+#' rt <- estimateReadThrough(se, stranded = FALSE)
 #'
 #' # Allow autonomous expression to differ between groups. A design matrix,
 #' # e.g. from model.matrix(), can be passed to design instead
 #' group <- factor(sub("_.*", "", colnames(se)))
-#' rt <- estimateReadThrough(se, group = group)
+#' rt <- estimateReadThrough(se, group = group, stranded = FALSE)
 #'
 #' # TEs whose counts are mostly explained by read-through
 #' subset(rt, padj_readthrough < 0.05 & rt_fraction > 0.8)
 #'
-#' # TEs with autonomous expression in addition to any read-through
+#' # TEs with autonomous expression in addition to any read-through. Less
+#' # reliable, see Details
 #' subset(rt, padj_autonomous < 0.05)
 #'
 #' # Fitted read-through counts per sample
@@ -174,22 +239,35 @@ estimateReadThrough <- function(
     downstream_bins = 5,
     min_host_tpm = 1,
     min_mean_count = 5,
-    min_host_cv = 0.1,
+    min_host_cv = 0.3,
     unique_only = TRUE,
     design = NULL,
-    group = NULL
+    group = NULL,
+    stranded = TRUE,
+    n_clean = 2L,
+    n_boot = 0L
 ) {
     level <- match.arg(level)
+    if (is.null(design) && is.null(group)) {
+        message(
+            "No design or group given, so autonomous expression is assumed ",
+            "to be constant across samples. Supply group or design if it may ",
+            "differ between conditions."
+        )
+    }
     design <- .autonomousDesign(design, group, ncol(x))
 
     rd <- SummarizedExperiment::rowData(x)
     counts <- SummarizedExperiment::assay(x, "counts")
-    orig <- SummarizedExperiment::assay(x, "orig")
     tpms <- SummarizedExperiment::assay(x, "tpms")
     is_tx <- !is.na(rd$transcript_id)
-    is_te <- !is.na(rd$Hash) & !rd$hasExonic
+    exonic <- if (isTRUE(stranded)) rd$hasExonic else rd$hasUnstrandedExonic
+    if (is.null(exonic)) {
+        stop("The rowData of x has no hasUnstrandedExonic column.")
+    }
+    is_te <- !is.na(rd$Hash) & exonic %in% FALSE
     if (isTRUE(unique_only)) {
-        is_te <- is_te & rd$N_Loci == 1L
+        is_te <- is_te & rd$N_Loci %in% 1L
     }
 
     # TE loci ------------------------------------------------------------------
@@ -201,11 +279,17 @@ estimateReadThrough <- function(
     # Salmon quantifies a TE from fragments that fit within it, so expected
     # counts scale with its effective length rather than its width
     te_ids <- unique(te_hash)
-    eff_length <- .effectiveLengths(
-        orig[te_ids, , drop = FALSE],
-        tpms[te_ids, , drop = FALSE],
-        te_width[match(te_ids, te_hash)]
-    )
+    eff_length <- if (
+        "length" %in% SummarizedExperiment::assayNames(x)
+    ) {
+        SummarizedExperiment::assay(x, "length")[te_ids, , drop = FALSE]
+    } else {
+        .effectiveLengths(
+            SummarizedExperiment::assay(x, "orig")[te_ids, , drop = FALSE],
+            tpms[te_ids, , drop = FALSE],
+            te_width[match(te_ids, te_hash)]
+        )
+    }
 
     # Host spans and expression ------------------------------------------------
     tx_ids <- rownames(x)[is_tx]
@@ -230,10 +314,15 @@ estimateReadThrough <- function(
     }
 
     # Pair TE loci with hosts --------------------------------------------------
-    # TE loci overlapping a same-strand exon were removed above, so any TE locus
-    # within a same-strand host span lies in one of its introns
+    # TE loci overlapping an exon were removed above, so any TE locus within a
+    # host span lies in one of its introns
     message("Finding intronic and downstream TE loci...")
-    hits <- GenomicRanges::findOverlaps(te_loci, host_span, type = "within")
+    hits <- GenomicRanges::findOverlaps(
+        te_loci,
+        host_span,
+        type = "within",
+        ignore.strand = !isTRUE(stranded)
+    )
     pairs <- data.frame(
         locus = S4Vectors::queryHits(hits),
         host = S4Vectors::subjectHits(hits),
@@ -241,7 +330,15 @@ estimateReadThrough <- function(
         distance = rep(0L, length(hits))
     )
     if (downstream > 0) {
-        pairs <- rbind(pairs, .downstreamPairs(te_loci, host_span, downstream))
+        pairs <- rbind(
+            pairs,
+            .downstreamPairs(
+                te_loci,
+                host_span,
+                downstream,
+                ignore.strand = !isTRUE(stranded)
+            )
+        )
     }
     if (nrow(pairs) == 0L) {
         message("No intronic or downstream TE loci found.")
@@ -253,62 +350,85 @@ estimateReadThrough <- function(
     host_expr <- host_tpm[pair_host, , drop = FALSE]
     pair_counts <- counts[pair_hash, , drop = FALSE]
     exposure <- eff_length[pair_hash, , drop = FALSE] * host_expr
+    is_intron <- pairs$position == "intron"
 
     # Reference pairs: single-locus TE sequences paired with a single host, used
     # in samples where the host is expressed
     pairs_per_locus <- tabulate(pairs$locus, nbins = length(te_loci))
     is_ref <- rd[pair_hash, "N_Loci"] == 1L & pairs_per_locus[pairs$locus] == 1L
-    use <- is_ref & host_expr >= min_host_tpm
-    ref_counts <- pair_counts * use
-    ref_exposure <- exposure * use
 
-    # Read-through rates for each pair and sample ------------------------------
-    # Rates are a level for each host (intronic) or distance bin (downstream),
-    # constant across samples, multiplied by robust sample factors
+    # Size factors from transcripts, so that TEs changing in bulk (e.g. after
+    # derepression) or following read-through do not affect them
+    depth <- .depthFactors(counts[is_tx, , drop = FALSE])
+
+    # Rates, expected counts, and per-TE fits ----------------------------------
+    # Reference loci with autonomous expression bias the rates, so they are
+    # removed and everything is recomputed
     message(
         "Estimating read-through rates for ",
         nrow(pairs),
-        " TE-host pairs..."
+        " TE-host pairs and fitting read-through and autonomous components..."
     )
-    sample_rate <- .sampleRates(ref_counts, ref_exposure, pair_host)
-    rate <- matrix(NA_real_, nrow(pairs), ncol(x))
-    host_weight <- rep(NA_real_, nrow(pairs))
-    host_dispersion <- NA_real_
-
-    is_intron <- pairs$position == "intron"
-    if (any(is_intron)) {
-        intron <- .intronRates(
-            ref_counts[is_intron, , drop = FALSE],
-            ref_exposure[is_intron, , drop = FALSE],
-            pair_host[is_intron],
-            sample_rate
+    removed <- character()
+    for (round in seq_len(max(0L, n_clean) + 1L)) {
+        use <- (is_ref & !pair_hash %in% removed) & host_expr >= min_host_tpm
+        rates <- .readThroughRates(
+            pair_counts * use,
+            exposure * use,
+            is_intron,
+            pair_host,
+            pairs$distance,
+            is_ref,
+            downstream_bins
         )
-        rate[is_intron, ] <- intron$rate
-        host_weight[is_intron] <- intron$weight
-        host_dispersion <- intron$dispersion
+        model <- .readThroughModel(
+            rates$rate * exposure,
+            pair_hash,
+            counts,
+            depth,
+            design,
+            min_mean_count,
+            min_host_cv
+        )
+        if (round > n_clean) {
+            break
+        }
+        auto <- model$hash_ids[model$fitted][
+            stats::p.adjust(model$fit$pvalue_autonomous, method = "BH") < 0.05
+        ]
+        new <- setdiff(intersect(auto, pair_hash[is_ref]), removed)
+        if (length(new) == 0L) {
+            break
+        }
+        removed <- c(removed, new)
+    }
+    # The bootstrap is only run for the final fit
+    if (n_boot > 0L && ncol(design) > 1L) {
+        model <- .readThroughModel(
+            rates$rate * exposure,
+            pair_hash,
+            counts,
+            depth,
+            design,
+            min_mean_count,
+            min_host_cv,
+            n_boot = n_boot
+        )
+    }
+    if (length(removed)) {
+        message(
+            "Removed ",
+            length(removed),
+            " reference TE loci with autonomous expression."
+        )
     }
 
-    is_down <- !is_intron
-    if (any(is_down)) {
-        rate[is_down, ] <- .downstreamRates(
-            ref_counts[is_down, , drop = FALSE],
-            ref_exposure[is_down, , drop = FALSE],
-            pairs$distance[is_down],
-            is_ref[is_down],
-            downstream_bins,
-            sample_rate
-        )
-    }
-
-    # Expected counts ----------------------------------------------------------
-    expected_pairs <- rate * exposure
-    expected <- rowsum(expected_pairs, pair_hash)
-    colnames(expected) <- colnames(x)
-
-    hash_ids <- rownames(expected)
+    expected_pairs <- rates$rate * exposure
+    expected <- model$expected
+    hash_ids <- model$hash_ids
+    fitted <- model$fitted
+    fit <- model$fit
     observed <- counts[hash_ids, , drop = FALSE]
-    obs_total <- rowSums(observed)
-    exp_total <- rowSums(expected)
 
     # Primary host: the pair contributing the most expected counts to each TE
     pair_total <- rowSums(expected_pairs)
@@ -319,36 +439,10 @@ estimateReadThrough <- function(
         stringi::stri_flatten(unique(h), collapse = ";")
     })
 
-    # Per-TE read-through model ------------------------------------------------
-    # count_ij ~ NB(a_i * expected_ij + depth_j * exp(X_j beta_i)), a_i >= 0.
-    # a_i is the read-through efficiency of the TE relative to the pooled rate
-    # and the second term its host-independent (autonomous) expression,
-    # modelled on the design as in edgeR
-    message("Fitting read-through and autonomous components...")
-    depth <- colSums(counts) / mean(colSums(counts))
-    depth_mat <- matrix(depth, nrow(observed), ncol(observed), byrow = TRUE)
-
-    # Host variation relative to depth that is not explained by the design,
-    # which is needed to separate the two components
-    shape <- expected / depth_mat
-    hat <- design %*% solve(crossprod(design), t(design))
-    resid <- shape - shape %*% hat
-    host_cv <- sqrt(rowSums(resid^2) / (ncol(x) - ncol(design))) /
-        rowMeans(shape)
-
-    fitted <- rowMeans(observed) >= min_mean_count &
-        rowSums(expected) > 0 &
-        is.finite(host_cv) &
-        host_cv >= min_host_cv
-    fit <- .fitReadThrough(
-        observed[fitted, , drop = FALSE],
-        expected[fitted, , drop = FALSE],
-        depth,
-        design
-    )
-
+    # Per-TE results -----------------------------------------------------------
     n_te <- length(hash_ids)
     a <- rt_fraction <- p_rt <- p_auto <- zeros_expected <- rep(NA_real_, n_te)
+    te_dispersion <- rep(NA_real_, n_te)
     a[fitted] <- fit$a
     readthrough <- expected * a
     autonomous <- matrix(
@@ -370,6 +464,7 @@ estimateReadThrough <- function(
     p_rt[fitted] <- fit$pvalue_readthrough
     p_auto[fitted] <- fit$pvalue_autonomous
     zeros_expected[fitted] <- fit$zeros_expected
+    te_dispersion[fitted] <- fit$te_dispersion
     zeros_observed <- rowSums(round(observed) == 0)
 
     r <- rep(NA_real_, n_te)
@@ -405,10 +500,10 @@ estimateReadThrough <- function(
         host_name = unname(host_name[primary_host]),
         position = pairs$position[primary],
         distance = pairs$distance[primary],
-        host_weight = host_weight[primary],
+        host_weight = rates$host_weight[primary],
         n_hosts = as.integer(lengths(strsplit(host_list[hash_ids], ";"))),
         hosts = unname(host_list[hash_ids]),
-        host_cv = host_cv,
+        host_cv = model$host_cv,
         mean_observed = rowMeans(observed),
         mean_expected = rowMeans(expected),
         efficiency = a,
@@ -422,6 +517,7 @@ estimateReadThrough <- function(
         padj_autonomous = stats::p.adjust(p_auto, method = "BH"),
         zeros_observed = zeros_observed,
         zeros_expected = zeros_expected,
+        dispersion = te_dispersion,
         mapping_overdispersion = mapping_od
     )
 
@@ -435,21 +531,194 @@ estimateReadThrough <- function(
     attr(result, "design") <- design
     attr(result, "depth") <- depth
     attr(result, "dispersion") <- fit$dispersion
-    attr(result, "host_dispersion") <- host_dispersion
+    attr(result, "host_dispersion") <- rates$host_dispersion
+    attr(result, "removed_references") <- removed
 
     return(result)
 }
 
 
+#' Read-through rates for every TE-host pair and sample
+#'
+#' Sample factors are estimated from all reference pairs, and separately from
+#' intronic and downstream reference pairs when there are enough of them.
+#' Intronic and downstream levels are then estimated with
+#' \code{.intronRates()} and \code{.downstreamRates()}.
+#'
+#' @param counts,exposure Matrices of reference counts and exposures
+#' (effective length x host TPM) for all pairs, zero for pairs or samples not
+#' used as references
+#' @param is_intron Logical, is each pair intronic (otherwise downstream)
+#' @param host Host of each pair
+#' @param distance Distance of each pair from the host 3' end
+#' @param is_ref Logical, is each pair a reference pair
+#' @param n_bins Number of downstream distance bins
+#'
+#' @return List with rate (matrix), host_weight, and host_dispersion
+#' @keywords internal
+.readThroughRates <- function(
+    counts,
+    exposure,
+    is_intron,
+    host,
+    distance,
+    is_ref,
+    n_bins
+) {
+    all_rate <- .sampleRates(counts, exposure)
+    all_mat <- matrix(all_rate, nrow(counts), ncol(counts), byrow = TRUE)
+    overall <- sum(counts) / sum(exposure * all_mat)
+
+    rate <- matrix(NA_real_, nrow(counts), ncol(counts))
+    host_weight <- rep(NA_real_, nrow(counts))
+    host_dispersion <- NA_real_
+
+    if (any(is_intron)) {
+        sample_rate <- .sampleRates(
+            counts[is_intron, , drop = FALSE],
+            exposure[is_intron, , drop = FALSE],
+            fallback = all_rate
+        )
+        intron <- .intronRates(
+            counts[is_intron, , drop = FALSE],
+            exposure[is_intron, , drop = FALSE],
+            host[is_intron],
+            sample_rate,
+            fallback_level = .rescaleLevel(overall, all_rate, sample_rate)
+        )
+        rate[is_intron, ] <- intron$rate
+        host_weight[is_intron] <- intron$weight
+        host_dispersion <- intron$dispersion
+    }
+
+    is_down <- !is_intron
+    if (any(is_down)) {
+        sample_rate <- .sampleRates(
+            counts[is_down, , drop = FALSE],
+            exposure[is_down, , drop = FALSE],
+            fallback = all_rate
+        )
+        rate[is_down, ] <- .downstreamRates(
+            counts[is_down, , drop = FALSE],
+            exposure[is_down, , drop = FALSE],
+            distance[is_down],
+            is_ref[is_down],
+            n_bins,
+            sample_rate,
+            fallback_level = .rescaleLevel(overall, all_rate, sample_rate)
+        )
+    }
+
+    list(rate = rate, host_weight = host_weight, host_dispersion = host_dispersion)
+}
+
+
+#' Rescale a level from one set of sample factors to another
+#'
+#' @param level Level on the scale of \code{from}
+#' @param from,to Sample factors
+#'
+#' @return Level on the scale of \code{to}, so that level x factor is the same
+#' on average over samples
+#' @keywords internal
+.rescaleLevel <- function(level, from, to) {
+    level * exp(mean(log(from)) - mean(log(to)))
+}
+
+
+#' Expected read-through counts and per-TE fits
+#'
+#' @param expected_pairs Matrix of expected read-through counts for every
+#' TE-host pair
+#' @param pair_hash TE hash of each pair
+#' @param counts Matrix of counts for all features
+#' @param depth Sample depth factors
+#' @param design Design matrix for the autonomous component
+#' @param min_mean_count,min_host_cv Filters for TEs to fit
+#' @param n_boot Number of bootstrap replicates for the autonomous test
+#'
+#' @return List with hash_ids, expected (matrix summed by TE), host_cv,
+#' fitted (logical), and fit (from \code{.fitReadThrough()})
+#' @keywords internal
+.readThroughModel <- function(
+    expected_pairs,
+    pair_hash,
+    counts,
+    depth,
+    design,
+    min_mean_count,
+    min_host_cv,
+    n_boot = 0L
+) {
+    expected <- rowsum(expected_pairs, pair_hash)
+    colnames(expected) <- colnames(counts)
+    hash_ids <- rownames(expected)
+    observed <- counts[hash_ids, , drop = FALSE]
+
+    # Host variation relative to depth that is not explained by the design,
+    # which is needed to separate the two components
+    depth_mat <- matrix(depth, nrow(observed), ncol(observed), byrow = TRUE)
+    shape <- expected / depth_mat
+    hat <- design %*% solve(crossprod(design), t(design))
+    resid <- shape - shape %*% hat
+    host_cv <- sqrt(rowSums(resid^2) / (ncol(counts) - ncol(design))) /
+        rowMeans(shape)
+
+    fitted <- rowMeans(observed) >= min_mean_count &
+        rowSums(expected) > 0 &
+        is.finite(host_cv) &
+        host_cv >= min_host_cv
+    fit <- .fitReadThrough(
+        observed[fitted, , drop = FALSE],
+        expected[fitted, , drop = FALSE],
+        depth,
+        design,
+        n_boot = n_boot
+    )
+
+    list(
+        hash_ids = hash_ids,
+        expected = expected,
+        host_cv = host_cv,
+        fitted = fitted,
+        fit = fit
+    )
+}
+
+
+#' Median-of-ratios size factors
+#'
+#' Computed as DESeq2 size factors are, from features with counts in every
+#' sample, and scaled to a geometric mean of 1. Library sizes (scaled the same
+#' way) are used if fewer than 10 features have counts in every sample.
+#'
+#' @param counts Matrix of counts
+#'
+#' @return Numeric vector of size factors
+#' @keywords internal
+.depthFactors <- function(counts) {
+    keep <- rowSums(counts > 0) == ncol(counts)
+    if (sum(keep) < 10L) {
+        f <- colSums(counts)
+    } else {
+        log_counts <- log(counts[keep, , drop = FALSE])
+        f <- exp(apply(log_counts - rowMeans(log_counts), 2, stats::median))
+    }
+
+    f / exp(mean(log(f)))
+}
+
+
 #' Effective lengths of TEs from counts and TPMs
 #'
-#' Salmon TPMs are counts divided by effective length and rescaled in each
-#' sample, so the ratio of counts to TPM is the effective length multiplied by
-#' a constant for each sample. The constant cancels when read-through rates are
-#' estimated separately for each sample. In samples where a TE has no counts,
-#' its effective length is taken from its other samples. TEs with no counts in
-#' any sample are given the median ratio of effective length to width of TEs
-#' with a similar width.
+#' Used only when \code{x} has no "length" assay. Salmon TPMs are counts
+#' divided by effective length and rescaled in each sample, so the ratio of
+#' counts to TPM is the effective length multiplied by a constant for each
+#' sample. The constant cancels when read-through rates are estimated
+#' separately for each sample. In samples where a TE has no counts, its
+#' effective length is taken from its other samples. TEs with no counts in any
+#' sample are given the median ratio of effective length to width of TEs with
+#' a similar width.
 #'
 #' @param orig,tpms Matrices of Salmon counts and TPMs for TEs
 #' @param width Width of each TE
@@ -491,45 +760,50 @@ estimateReadThrough <- function(
 #' Robust sample factors for read-through rates
 #'
 #' Estimates the read-through rate in each sample up to a constant, in the
-#' same way as DESeq2 size factors: each host's rate in each sample is divided
-#' by its geometric mean over samples, and the factor for a sample is the
-#' median of these ratios over hosts. Using the median means a minority of
-#' hosts containing TEs with autonomous expression cannot bias the factors.
-#' Only hosts with reference counts in every sample and at least 50 reference
-#' counts in total are used. If there are fewer than 10 such hosts, the rate
-#' pooled over all reference loci in each sample is used instead.
+#' same way as DESeq2 size factors: each reference locus's rate in each sample
+#' is divided by its geometric mean over samples, and the factor for a sample
+#' is the median of these ratios over loci. Loci are used rather than hosts,
+#' so that a few autonomously expressed loci cannot dominate a host. Only
+#' loci with counts and exposure in every sample and at least 10 counts in
+#' total are used. If there are fewer than 20 such loci, \code{fallback} is
+#' returned if given, and otherwise the rate pooled over all reference loci in
+#' each sample, with a warning.
 #'
 #' @param counts,exposure Matrices of reference counts and exposures
-#' (effective length x host TPM), zero for pairs or samples not used as
-#' references
-#' @param host Host of each pair
+#' (effective length x host TPM), one row per pair and zero for pairs or
+#' samples not used as references
+#' @param fallback Optional sample factors to return when there are too few
+#' loci
 #'
 #' @return Numeric vector of sample factors
 #' @keywords internal
-.sampleRates <- function(counts, exposure, host) {
-    pooled <- colSums(counts) / colSums(exposure)
-    if (any(!is.finite(pooled) | pooled <= 0)) {
-        stop(
-            "Not enough reference TE loci in expressed hosts to estimate ",
-            "read-through rates in every sample."
+.sampleRates <- function(counts, exposure, fallback = NULL) {
+    keep <- rowSums(counts) >= 10 &
+        rowSums(counts > 0 & exposure > 0) == ncol(counts)
+    if (sum(keep) < 20L) {
+        if (!is.null(fallback)) {
+            return(fallback)
+        }
+        pooled <- colSums(counts) / colSums(exposure)
+        if (any(!is.finite(pooled) | pooled <= 0)) {
+            stop(
+                "Not enough reference TE loci in expressed hosts to estimate ",
+                "read-through rates in every sample."
+            )
+        }
+        warning(
+            "Fewer than 20 reference TE loci have counts in every sample, so ",
+            "read-through rates are pooled over reference loci in each ",
+            "sample. These are sensitive to autonomously expressed reference ",
+            "loci."
         )
-    }
-
-    host_counts <- rowsum(counts, host)
-    host_exposure <- rowsum(exposure, host)
-    keep <- rowSums(host_counts) >= 50 &
-        apply(host_counts > 0 & host_exposure > 0, 1, all)
-    if (sum(keep) < 10L) {
         return(pooled)
     }
 
     log_rate <- log(
-        host_counts[keep, , drop = FALSE] /
-            host_exposure[keep, , drop = FALSE]
+        counts[keep, , drop = FALSE] / exposure[keep, , drop = FALSE]
     )
-    factors <- exp(apply(log_rate - rowMeans(log_rate), 2, stats::median))
-
-    factors
+    exp(apply(log_rate - rowMeans(log_rate), 2, stats::median))
 }
 
 
@@ -551,14 +825,33 @@ estimateReadThrough <- function(
 #' not used as references
 #' @param host Host of each pair
 #' @param sample_rate Sample factors from \code{.sampleRates()}
+#' @param fallback_level Level used, with a warning, if there are no intronic
+#' reference counts
 #'
 #' @return List with elements rate (matrix), weight (the share of the host
 #' relative rate from the host itself for each pair), and dispersion (the
 #' squared coefficient of variation of host relative rates)
 #' @keywords internal
-.intronRates <- function(counts, exposure, host, sample_rate) {
+.intronRates <- function(
+    counts,
+    exposure,
+    host,
+    sample_rate,
+    fallback_level = NA_real_
+) {
     sample_mat <- matrix(sample_rate, nrow(counts), ncol(counts), byrow = TRUE)
     level <- sum(counts) / sum(exposure * sample_mat)
+    if (!is.finite(level) || level <= 0) {
+        warning(
+            "No intronic reference TE loci with counts, so intronic ",
+            "read-through rates use the level over all reference loci."
+        )
+        return(list(
+            rate = sample_mat * fallback_level,
+            weight = rep(0, nrow(counts)),
+            dispersion = NA_real_
+        ))
+    }
     base_rate <- sample_mat * level
 
     # Counts and counts expected at the genome-wide rate, summed over samples
@@ -605,8 +898,10 @@ estimateReadThrough <- function(
 #'
 #' The rate for a pair in sample j is the sample factor for sample j
 #' multiplied by a level for its distance bin that is constant across samples,
-#' pooled over the downstream reference loci in the bin. Bins without
-#' reference exposure use the level over all downstream reference loci.
+#' pooled over the other downstream reference loci in the bin (the TE locus
+#' being scored is left out) with one pseudo-count at the level over all
+#' downstream reference loci, so that bins with few or no counts are shrunk
+#' towards it.
 #'
 #' @param counts,exposure Matrices of reference counts and exposures
 #' (effective length x host TPM) for downstream pairs, zero for pairs or
@@ -615,6 +910,8 @@ estimateReadThrough <- function(
 #' @param is_ref Logical, is each pair a reference pair
 #' @param n_bins Number of distance bins
 #' @param sample_rate Sample factors from \code{.sampleRates()}
+#' @param fallback_level Level used, with a warning, if there are no
+#' downstream reference counts
 #'
 #' @return Matrix of rates
 #' @keywords internal
@@ -624,30 +921,41 @@ estimateReadThrough <- function(
     distance,
     is_ref,
     n_bins,
-    sample_rate
+    sample_rate,
+    fallback_level = NA_real_
 ) {
     sample_mat <- matrix(sample_rate, nrow(counts), ncol(counts), byrow = TRUE)
     pair_counts <- rowSums(counts)
     pair_expected <- rowSums(exposure * sample_mat)
     overall <- sum(pair_counts) / sum(pair_expected)
-    if (!is.finite(overall)) {
-        stop(
-            "Not enough downstream reference TE loci in expressed hosts to ",
-            "estimate read-through rates."
+    if (!is.finite(overall) || overall <= 0) {
+        warning(
+            "No downstream reference TE loci with counts, so downstream ",
+            "read-through rates use the level over all reference loci."
         )
+        return(sample_mat * fallback_level)
     }
 
-    breaks <- unique(stats::quantile(
-        distance[is_ref],
-        probs = seq(0, 1, length.out = n_bins + 1)
-    ))
-    bin <- findInterval(distance, breaks, all.inside = TRUE)
+    breaks <- if (sum(is_ref) > 0L) {
+        unique(stats::quantile(
+            distance[is_ref],
+            probs = seq(0, 1, length.out = n_bins + 1)
+        ))
+    } else {
+        numeric()
+    }
+    bin <- if (length(breaks) > 1L) {
+        findInterval(distance, breaks, all.inside = TRUE)
+    } else {
+        rep(1L, length(distance))
+    }
 
-    bin_level <- rowsum(pair_counts, bin)[, 1] / rowsum(pair_expected, bin)[, 1]
-    level <- unname(bin_level[as.character(bin)])
-    level[!is.finite(level)] <- overall
+    bin_counts <- rowsum(pair_counts, bin)[as.character(bin), 1]
+    bin_expected <- rowsum(pair_expected, bin)[as.character(bin), 1]
+    level <- (bin_counts - pair_counts + 1) /
+        (pmax(bin_expected - pair_expected, 0) + 1 / overall)
 
-    sample_mat * level
+    sample_mat * unname(level)
 }
 
 
@@ -696,13 +1004,18 @@ estimateReadThrough <- function(
 #'
 #' Fits count_ij ~ NB(a_i * expected_ij + depth_j * exp(X_j beta_i)) with
 #' a_i >= 0 for every TE, along with the models with only read-through (no
-#' autonomous term) and only autonomous expression (a_i = 0), using a common
-#' negative binomial dispersion. Each component is tested with a likelihood
-#' ratio test against the model without it. Because the null models are on the
-#' boundary of the parameter space, the read-through test uses a 50:50 mixture
-#' of chi-squared distributions with 0 and 1 degrees of freedom and the
-#' autonomous test a binomial mixture of chi-squared distributions with 0 to p
-#' degrees of freedom, where p is the number of design coefficients.
+#' autonomous term) and only autonomous expression (a_i = 0). Each component
+#' is tested with a likelihood ratio test against the model without it.
+#' Because the null models are on the boundary of the parameter space, the
+#' read-through test uses a 50:50 mixture of chi-squared distributions with 0
+#' and 1 degrees of freedom and the autonomous test a binomial mixture of
+#' chi-squared distributions with 0 to p degrees of freedom, where p is the
+#' number of design coefficients, or a parametric bootstrap if \code{n_boot} is
+#' positive and p > 1.
+#'
+#' The dispersion of each TE is its moment estimate from the full model,
+#' shrunk towards the median over TEs with \code{prior_df} prior degrees of
+#' freedom.
 #'
 #' @param y Matrix of observed counts
 #' @param e Matrix of expected read-through counts
@@ -710,25 +1023,69 @@ estimateReadThrough <- function(
 #' @param design Design matrix for the autonomous component
 #' @param n_rounds Number of rounds alternating between fitting the models and
 #' estimating the dispersion
+#' @param prior_df Prior degrees of freedom for the dispersion of each TE
+#' @param n_boot Number of bootstrap replicates for the autonomous test
 #'
 #' @return List with a, beta, autonomous (fitted autonomous counts), mu
-#' (fitted means), pvalue_readthrough, pvalue_autonomous, zeros_expected, and
-#' dispersion
+#' (fitted means), pvalue_readthrough, pvalue_autonomous, zeros_expected,
+#' dispersion (the median), and te_dispersion
 #' @keywords internal
-.fitReadThrough <- function(y, e, depth, design, n_rounds = 3L) {
+.fitReadThrough <- function(
+    y,
+    e,
+    depth,
+    design,
+    n_rounds = 3L,
+    prior_df = 10,
+    n_boot = 0L
+) {
     n_coef <- ncol(design)
-    dispersion <- 0.1
+    if (nrow(y) == 0L) {
+        return(list(
+            a = numeric(),
+            beta = matrix(0, 0, n_coef),
+            autonomous = y,
+            mu = y,
+            pvalue_readthrough = numeric(),
+            pvalue_autonomous = numeric(),
+            zeros_expected = numeric(),
+            dispersion = NA_real_,
+            te_dispersion = numeric()
+        ))
+    }
+
+    dispersion <- rep(0.1, nrow(y))
+    common <- 0.1
     for (round in seq_len(n_rounds + 1L)) {
         rt_only <- .fitReadThroughOnly(y, e, dispersion)
         auto_only <- .fitAutonomousOnly(y, depth, design, dispersion)
         full <- .fitFull(y, e, depth, design, dispersion, rt_only, auto_only)
         if (round <= n_rounds) {
-            dispersion <- .momentDispersion(y, full$mu, n_params = n_coef + 1L)
+            disp <- .momentDispersion(y, full$mu, n_params = n_coef + 1L)
+            common <- disp$common
+            df <- max(ncol(y) - n_coef - 1L, 1L)
+            dispersion <- pmax(
+                (prior_df * common + df * disp$per_te) / (prior_df + df),
+                1e-4
+            )
         }
     }
 
     stat_rt <- 2 * (full$loglik - auto_only$loglik)
     stat_auto <- 2 * (full$loglik - rt_only$loglik)
+    p_auto <- if (n_boot > 0L && n_coef > 1L) {
+        .bootstrapAutonomous(
+            stat_auto,
+            e,
+            depth,
+            design,
+            dispersion,
+            rt_only$mu,
+            n_boot
+        )
+    } else {
+        .chiBarSquare(stat_auto, n_coef)
+    }
 
     list(
         a = full$a,
@@ -736,10 +1093,53 @@ estimateReadThrough <- function(
         autonomous = full$mu - full$a * e,
         mu = full$mu,
         pvalue_readthrough = .chiBarSquare(stat_rt, 1L),
-        pvalue_autonomous = .chiBarSquare(stat_auto, n_coef),
+        pvalue_autonomous = p_auto,
         zeros_expected = rowSums((1 + dispersion * full$mu)^(-1 / dispersion)),
-        dispersion = dispersion
+        dispersion = common,
+        te_dispersion = dispersion
     )
+}
+
+
+#' Parametric bootstrap p-values for the autonomous test
+#'
+#' Simulates counts from the read-through-only fit of every TE, refits the
+#' models, and compares each observed statistic to the null statistics pooled
+#' over all TEs and replicates.
+#'
+#' @param stat Observed likelihood ratio statistics
+#' @param e Matrix of expected read-through counts
+#' @param depth Sample depth factors
+#' @param design Design matrix
+#' @param dispersion Dispersion of each TE
+#' @param mu Fitted means of the read-through-only model
+#' @param n_boot Number of replicates
+#'
+#' @return Numeric vector of p-values
+#' @keywords internal
+.bootstrapAutonomous <- function(
+    stat,
+    e,
+    depth,
+    design,
+    dispersion,
+    mu,
+    n_boot
+) {
+    null <- unlist(lapply(seq_len(n_boot), function(b) {
+        y <- matrix(
+            stats::rnbinom(length(mu), mu = mu, size = 1 / dispersion),
+            nrow(mu)
+        )
+        rt_only <- .fitReadThroughOnly(y, e, dispersion)
+        auto_only <- .fitAutonomousOnly(y, depth, design, dispersion)
+        full <- .fitFull(y, e, depth, design, dispersion, rt_only, auto_only)
+        2 * (full$loglik - rt_only$loglik)
+    }))
+    null <- sort(null)
+    n_ge <- length(null) - findInterval(stat - 1e-8, null)
+
+    (n_ge + 1) / (length(null) + 1)
 }
 
 
@@ -749,7 +1149,7 @@ estimateReadThrough <- function(
 #' reweighted least squares.
 #'
 #' @param y,e Matrices of observed and expected counts
-#' @param dispersion Negative binomial dispersion
+#' @param dispersion Negative binomial dispersion, a scalar or one per row
 #' @param n_iter Number of iterations
 #'
 #' @return List with a, mu, and loglik
@@ -775,7 +1175,7 @@ estimateReadThrough <- function(
 #' @param y Matrix of observed counts
 #' @param depth Sample depth factors
 #' @param design Design matrix
-#' @param dispersion Negative binomial dispersion
+#' @param dispersion Negative binomial dispersion, a scalar or one per row
 #' @param n_iter Number of iterations
 #'
 #' @return List with beta, mu, and loglik
@@ -821,7 +1221,7 @@ estimateReadThrough <- function(
 #' @param y,e Matrices of observed and expected counts
 #' @param depth Sample depth factors
 #' @param design Design matrix
-#' @param dispersion Negative binomial dispersion
+#' @param dispersion Negative binomial dispersion, a scalar or one per row
 #' @param rt_only,auto_only Fits from \code{.fitReadThroughOnly()} and
 #' \code{.fitAutonomousOnly()}
 #' @param n_iter Number of iterations
@@ -840,6 +1240,7 @@ estimateReadThrough <- function(
 ) {
     n <- nrow(y)
     n_coef <- ncol(design)
+    dispersion <- rep_len(dispersion, n)
     depth_mat <- matrix(depth, n, ncol(y), byrow = TRUE)
     mean_fn <- function(a, beta, rows) {
         auto <- depth_mat[rows, , drop = FALSE] *
@@ -869,8 +1270,9 @@ estimateReadThrough <- function(
         a_a <- a[active]
         beta_a <- beta[active, , drop = FALSE]
         ll_a <- ll[active]
+        disp_a <- dispersion[active]
 
-        w <- 1 / (mu_a + dispersion * mu_a^2)
+        w <- 1 / (mu_a + disp_a * mu_a^2)
         jac <- c(
             list(e[active, , drop = FALSE]),
             lapply(seq_len(n_coef), function(k) {
@@ -894,7 +1296,7 @@ estimateReadThrough <- function(
             cand_a <- pmax(a_a + scale * step[, 1], 0)
             cand_beta <- pmax(beta_a + scale * step[, -1, drop = FALSE], -30)
             cand_m <- mean_fn(cand_a, cand_beta, active)
-            cand_ll <- .nbLogLik(y_a, cand_m$mu, dispersion)
+            cand_ll <- .nbLogLik(y_a, cand_m$mu, disp_a)
             accept <- todo & cand_ll >= ll_a - 1e-10
             new_a[accept] <- cand_a[accept]
             new_beta[accept, ] <- cand_beta[accept, ]
@@ -1012,6 +1414,7 @@ estimateReadThrough <- function(
 }
 
 
+
 #' P-values for a likelihood ratio test with parameters on the boundary
 #'
 #' @param stat Likelihood ratio statistics
@@ -1035,31 +1438,33 @@ estimateReadThrough <- function(
 }
 
 
-#' Moment estimate of a common negative binomial dispersion
+#' Moment estimates of negative binomial dispersions
 #'
 #' @param y Matrix of observed counts
 #' @param mu Matrix of fitted means
 #' @param n_params Number of fitted parameters per row
 #'
-#' @return Median over rows with a mean fitted count of at least 1 of the
-#' per-row moment estimates, where Var(y) = mu + dispersion * mu^2
+#' @return List with per_te, the moment estimate for each row where
+#' Var(y) = mu + dispersion * mu^2 (floored at 0), and common, the median of
+#' per_te over rows with a mean fitted count of at least 1. If there are fewer
+#' than 10 such rows, common is 0.1, with a warning.
 #' @keywords internal
 .momentDispersion <- function(y, mu, n_params) {
+    n <- ncol(y)
+    per_te <- (rowSums((y - mu)^2) * n / max(n - n_params, 1) - rowSums(mu)) /
+        rowSums(mu^2)
+    per_te <- pmax(per_te, 0)
+
     keep <- rowMeans(mu) >= 1
     if (sum(keep) < 10L) {
         warning(
             "Fewer than 10 TEs with enough counts to estimate the dispersion. ",
             "Using a dispersion of 0.1."
         )
-        return(0.1)
+        return(list(per_te = rep(0.1, nrow(y)), common = 0.1))
     }
-    n <- ncol(y)
-    y <- y[keep, , drop = FALSE]
-    mu <- mu[keep, , drop = FALSE]
-    per_te <- (rowSums((y - mu)^2) * n / (n - n_params) - rowSums(mu)) /
-        rowSums(mu^2)
 
-    max(stats::median(per_te), 1e-4)
+    list(per_te = per_te, common = max(stats::median(per_te[keep]), 1e-4))
 }
 
 
@@ -1069,7 +1474,7 @@ estimateReadThrough <- function(
 #'
 #' @param y Matrix of observed counts
 #' @param mu Matrix of means
-#' @param dispersion Negative binomial dispersion
+#' @param dispersion Negative binomial dispersion, a scalar or one per row
 #'
 #' @return Numeric vector of log-likelihoods
 #' @keywords internal
@@ -1085,21 +1490,27 @@ estimateReadThrough <- function(
 }
 
 
-#' Find TE loci downstream of the 3' end of same-strand hosts
+#' Find TE loci downstream of the 3' end of hosts
 #'
 #' @param te GRanges of TE loci
 #' @param span GRanges of host spans
 #' @param downstream Maximum distance in bp downstream of the host 3' end
+#' @param ignore.strand Pair TE loci with hosts on either strand?
 #'
 #' @return data.frame with columns locus, host, position, and distance
 #' @keywords internal
-.downstreamPairs <- function(te, span, downstream) {
+.downstreamPairs <- function(te, span, downstream, ignore.strand = FALSE) {
     # flank() warns about out-of-bound ranges past chromosome ends, which
     # trim() then clips
     region <- suppressWarnings(GenomicRanges::trim(
         GenomicRanges::flank(span, width = downstream, start = FALSE)
     ))
-    hits <- GenomicRanges::findOverlaps(te, region, type = "within")
+    hits <- GenomicRanges::findOverlaps(
+        te,
+        region,
+        type = "within",
+        ignore.strand = ignore.strand
+    )
     locus <- S4Vectors::queryHits(hits)
     host <- S4Vectors::subjectHits(hits)
 
@@ -1107,7 +1518,11 @@ estimateReadThrough <- function(
         locus = locus,
         host = host,
         position = rep("downstream", length(hits)),
-        distance = GenomicRanges::distance(te[locus], span[host])
+        distance = GenomicRanges::distance(
+            te[locus],
+            span[host],
+            ignore.strand = ignore.strand
+        )
     )
 }
 
