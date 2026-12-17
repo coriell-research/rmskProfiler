@@ -11,14 +11,14 @@ test_that(".getGenome() returns the BSgenome of the species", {
     )
 })
 
-test_that("the primary chromosomes are the decoys", {
+test_that("the primary chromosomes and chrM are the decoys", {
     expect_identical(
         .decoys(.getGenome("Hs")),
-        paste0("chr", c(1:22, "X", "Y"))
+        paste0("chr", c(1:22, "X", "Y", "M"))
     )
     expect_identical(
         .decoys(.getGenome("Mm")),
-        paste0("chr", c(1:19, "X", "Y"))
+        paste0("chr", c(1:19, "X", "Y", "M"))
     )
 })
 
@@ -114,4 +114,20 @@ test_that("only transcripts on sequences missing from the genome are skipped", {
     )
     all_tx <- AnnotationDbi::keys(txdb, "TXNAME")
     expect_setequal(names(tx), setdiff(all_tx, moved_tx))
+})
+
+test_that("only transcripts off the standard chromosomes are dropped", {
+    rd <- S4Vectors::DataFrame(
+        transcript_id = c("tx1", "txM", "txScaffold", NA),
+        row.names = c("tx1", "txM", "txScaffold", "hash")
+    )
+    rd$Ranges <- GenomicRanges::GRangesList(
+        tx1 = GenomicRanges::GRanges("chr1:1-100:+"),
+        txM = GenomicRanges::GRanges("chrM:1-100:+"),
+        txScaffold = GenomicRanges::GRanges(
+            c("chr1:1-100:+", "chr1_KI270706v1_random:1-100:+")
+        ),
+        hash = GenomicRanges::GRanges("chrUn_GL000220v1:1-100:+")
+    )
+    expect_identical(.nonStandardTranscripts(rd), "txScaffold")
 })

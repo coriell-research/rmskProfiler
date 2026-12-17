@@ -33,8 +33,9 @@ index. Must match the value passed to \code{generateIndex()}. Default 32.}
 \item{remove_zeros}{Should all zero rows be removed before returning object.
 Default TRUE}
 
-\item{std_chromosomes}{Should only transcripts from standard chromosomes be
-kept in the resulting object. Default TRUE.}
+\item{std_chromosomes}{Should only transcripts from standard chromosomes
+(the autosomes, chrX, chrY, and chrM) be kept in the resulting object.
+Default TRUE.}
 
 \item{cache}{NULL, a path to a cache directory, or a BiocFileCache object.
 Default NULL uses the rmskProfiler cache at
@@ -83,8 +84,9 @@ without them.
 
 The rmskProfiler index contains transcripts from the "patch_hapl_scaff"
 annotations. By default, \code{importQuants()} will exclude these transcripts
-from the resulting object. The exclusion criteria a transcript where any of
-its ranges does not lie within a standard chromosome will be excluded.
+from the resulting object: a transcript is excluded if any of its ranges does
+not lie within a standard chromosome (the autosomes, chrX, chrY, and chrM).
+Mitochondrial transcripts are kept.
 }
 \examples{
 # Import the example quants using the annotation built from the example data

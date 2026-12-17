@@ -1,5 +1,11 @@
 # rmskProfiler 0.99.0
 
+* chrM is now one of the decoys of the Salmon index, so that reads from
+  mitochondrial sequence not covered by an MT transcript are not assigned to
+  nuclear TE loci or NUMTs. Rebuild existing indexes with `generateIndex()` (or
+  `createGentrome()`) to pick this up.
+* `importQuants(std_chromosomes = TRUE)` now keeps mitochondrial transcripts.
+  They were already quantified but were dropped on import.
 * Experimental `estimateReadThrough()`:
   - gains `stranded` (pair TE loci with hosts on either strand for unstranded
     libraries), `n_clean` (remove reference loci with autonomous expression

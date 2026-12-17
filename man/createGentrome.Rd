@@ -59,8 +59,8 @@ the genome using the duplicate information created by
 \code{extractUniqueSeqs()}. The genome is the BSgenome package for the
 species, BSgenome.Hsapiens.UCSC.hg38 (GRCh38) or
 BSgenome.Mmusculus.UCSC.mm10 (GRCm38). Its primary chromosomes (e.g.
-chr1-22, X, and Y for human) are used as the decoys and their names are
-saved to decoys.txt in the rmskProfiler cache.
+chr1-22, X, and Y for human) and chrM are used as the decoys and their names
+are saved to decoys.txt in the rmskProfiler cache.
 
 With \code{create_index = TRUE}, the gentrome is written uncompressed to a
 temporary file next to \code{index_dir} (or in \code{tempdir()} if the
@@ -78,7 +78,8 @@ listResources(cache = bfc)
 
 \dontrun{
 # Write the gentrome and decoys to the cache. The decoys are all of the
-# primary chromosomes of the genome, so the gentrome takes ~1.5 GB for human
+# primary chromosomes of the genome and chrM, so the gentrome takes ~1.5 GB
+# for human
 createGentrome(species = "Hs", create_index = FALSE, cache = bfc)
 getResource("rmsk-gentrome.fa.gz", species = "Hs", cache = bfc)
 getResource("decoys.txt", species = "Hs", cache = bfc)

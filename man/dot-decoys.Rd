@@ -14,6 +14,9 @@ Character vector of chromosome names in the order of the genome
 }
 \description{
 The primary chromosomes of the genome (e.g. chr1-22, X, and Y for human)
-are used as the decoys.
+and the mitochondrial genome (chrM) are used as the decoys. chrM is included
+so that reads from mitochondrial sequence not covered by an MT transcript
+(e.g. the control region) are not assigned to nuclear TE loci or transcripts
+derived from it (NUMTs).
 }
 \keyword{internal}

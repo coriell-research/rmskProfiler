@@ -29,7 +29,10 @@
 #' Names of the decoy chromosomes
 #'
 #' The primary chromosomes of the genome (e.g. chr1-22, X, and Y for human)
-#' are used as the decoys.
+#' and the mitochondrial genome (chrM) are used as the decoys. chrM is included
+#' so that reads from mitochondrial sequence not covered by an MT transcript
+#' (e.g. the control region) are not assigned to nuclear TE loci or transcripts
+#' derived from it (NUMTs).
 #'
 #' @param genome BSgenome returned by \code{.getGenome()}
 #'
@@ -37,7 +40,7 @@
 #' @keywords internal
 .decoys <- function(genome) {
     grep(
-        "^chr([0-9]+|[XY])$",
+        "^chr([0-9]+|[XYM])$",
         names(GenomeInfoDb::seqlengths(genome)),
         value = TRUE
     )

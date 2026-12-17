@@ -36,7 +36,7 @@
 #' \dontrun{
 #' # Quantify the example reads against the index built from the example data.
 #' # Salmon must be available on your PATH. The decoys are all of the primary
-#' # chromosomes of the genome, so building the index takes ~1 h
+#' # chromosomes of the genome and chrM, so building the index takes ~1 h
 #' bfc <- exampleCache(build = TRUE)
 #' index_dir <- tempfile("index")
 #' createGentrome(species = "Hs", index_dir = index_dir, cache = bfc)

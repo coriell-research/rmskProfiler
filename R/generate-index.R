@@ -68,7 +68,8 @@
 #'
 #' \dontrun{
 #' # Run the whole pipeline on the example data. The decoys are all of the
-#' # primary chromosomes of the genome, so this requires Salmon and takes ~1 h
+#' # primary chromosomes of the genome and chrM, so this requires Salmon and
+#' # takes ~1 h
 #' generateIndex(
 #'     index_dir = tempfile("index"),
 #'     species = "Hs",
